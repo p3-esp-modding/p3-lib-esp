@@ -208,9 +208,13 @@ se cumpla, caduque o fracase).
 - `mod-fundacion` (que absorbió a `mod-refresco-misiones`) hookea el
   **epílogo común `0x005341B4`** del generador (5 misiones): payload en
   `[esp+0x4C]` = fecha `+0`, tipo `+4`, máscara `+8`, ciudad `+0xC`. La cave
-  (21 bytes) reejecuta los bytes desplazados (`LEA ECX,[esp+0x4C]; PUSH 0x10`),
-  aplica la ciudad preferida (`p3esp_pref_ciudad`, stdcall RET 4, cascada de
-  hasta 8 ciudades no fundadas) y salta a `0x5341BA`.
+  (28 bytes) comprueba que el tipo sea FoundTown (`cmp byte [esp+0x50],0`),
+  reejecuta los bytes desplazados (`LEA ECX,[esp+0x4C]; PUSH 0x10`), aplica la
+  ciudad preferida (`p3esp_pref_ciudad`, stdcall RET 4, cascada de hasta 8
+  ciudades no fundadas) y salta a `0x5341BA`. **Guard de tipo obligatorio:**
+  `+0xC/+0xD` solo son ciudad+id en FoundTown; en los otros 4 tipos son datos
+  propios de esa misión (p. ej. NotoriousPirate escribe ahí una palabra de su
+  tabla) y el hook viejo sin guard los pisaba con la ciudad preferida.
 - **Lección (v1 del mod era un no-op/crasheo latente):** `FUN_005343F0` es
   **stdcall** (`RET 8` en `0x534794`, limpia sus 2 args). NO se puede hookear
   su call-site `0x533D7E` con una cave que haga `call fun; ...; ret 8`: el

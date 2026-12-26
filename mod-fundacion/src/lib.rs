@@ -201,9 +201,12 @@ const MI_HOOK_RVA: u32 = 0x001341B4;
 const MI_HOOK_EXPECTED: [u8; 5] = [0x8D, 0x4C, 0x24, 0x4C, 0x6A];
 /// Continuacion tras los 2 bytes desplazados (el PUSH 0x10 acaba en 0x5341BA).
 const MI_HOOK_CONT: u32 = 0x005341BA;
-/// Cave: lea eax,[esp+0x58] (4) + push eax (1) + call (5)
-/// + LEA ECX,[esp+0x4C] (4) + PUSH 0x10 (2) + jmp (5) = 21 bytes.
-const MI_CAVE_SIZE: usize = 21;
+/// Cave: cmp byte [esp+0x50],0 (5) + jne (2) + lea eax,[esp+0x58] (4)
+/// + push eax (1) + call (5) + LEA ECX,[esp+0x4C] (4) + PUSH 0x10 (2)
+/// + jmp (5) = 28 bytes. Solo se aplica a FoundTown: el byte [esp+0x50]
+/// es el tipo de mision (payload+4); en los otros 4 tipos +0xC/+0xD no
+/// es una ciudad y pisarlo corrompia sus datos.
+const MI_CAVE_SIZE: usize = 28;
 
 /// world+0x10 = towns_count (u32), world+0x18 = ids de ciudades fundadas (u8),
 /// tabla ciudad->id de la mision (byte [ciudad] en 0x673D60).
@@ -399,9 +402,11 @@ unsafe fn apply_force_hook(mask: u32) -> bool {
 }
 
 /// Cave en el epilogo del generador (0x005341B4) que llama al helper de
-/// ciudad preferida ANTES de que se empaquete el registro:
+/// ciudad preferida ANTES de que se empaquete el registro, SOLO para la
+/// mision FoundTown ([esp+0x50] == 0; payload+4 = tipo):
+///   cmp byte [esp+0x50],0; jne skip;
 ///   lea eax,[esp+0x58]; push eax; call p3esp_pref_ciudad (stdcall RET 4);
-///   LEA ECX,[esp+0x4C]; PUSH 0x10; jmp 0x005341BA
+/// skip: LEA ECX,[esp+0x4C]; PUSH 0x10; jmp 0x005341BA
 unsafe fn apply_hook_ciudad() -> bool {
     if !mi_hook_target_matches() {
         log_error(
@@ -419,20 +424,22 @@ unsafe fn apply_hook_ciudad() -> bool {
     let p = cave as *mut u8;
 
     let helper = p3esp_pref_ciudad as usize as u32;
-    let rel_call = helper.wrapping_sub(cave_addr + 10); // call en offset 5, next=10
     let mut i = 0usize;
     let put = |p: *mut u8, i: &mut usize, bytes: &[u8]| unsafe {
         std::ptr::copy_nonoverlapping(bytes.as_ptr(), p.add(*i), bytes.len());
         *i += bytes.len();
     };
+    put(p, &mut i, &[0x80, 0x7C, 0x24, 0x50, 0x00]); // cmp byte [esp+0x50],0
+    put(p, &mut i, &[0x75, 0x0A]); // jne skip (17 - 7 = 0x0A)
     put(p, &mut i, &[0x8D, 0x44, 0x24, 0x58]); // lea eax,[esp+0x58]
     put(p, &mut i, &[0x50]); // push eax
-    put(p, &mut i, &[0xE8]); // call rel32 (offset 5)
+    let rel_call = helper.wrapping_sub(cave_addr + i as u32 + 5); // next = cave+17
+    put(p, &mut i, &[0xE8]); // call rel32
     put(p, &mut i, &rel_call.to_le_bytes());
     put(p, &mut i, &[0x8D, 0x4C, 0x24, 0x4C]); // lea ecx,[esp+0x4C] (original)
     put(p, &mut i, &[0x6A, 0x10]); // push 0x10 (original)
     let rel_jmp = MI_HOOK_CONT.wrapping_sub(cave_addr + i as u32 + 5);
-    put(p, &mut i, &[0xE9]); // jmp rel32 (offset 16)
+    put(p, &mut i, &[0xE9]); // jmp rel32
     put(p, &mut i, &rel_jmp.to_le_bytes());
     if i != MI_CAVE_SIZE {
         log_error("mod-fundacion: tamano de cave ciudad desajustado (bug interno)");
