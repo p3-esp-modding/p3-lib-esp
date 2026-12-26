@@ -9,7 +9,7 @@ Proyecto de modding para **Patrician 3** (ejecutable español). El objetivo es
 parchear el `Patrician3.exe` (español) para corregir bugs y añadir mejoras,
 **sin corromper las partidas** (problema histórico del proyecto).
 
-## Estado actual (2026-08): una sola rama, DOS parcheadores
+## Estado actual (2026-12): una sola rama, DOS parcheadores
 
 Hay **1 rama** (`main`) en este repo (DLLs). El static patcher está en un
 repo separado: `p3-esp-static-patcher` (respaldo, ya no es el enfoque).
@@ -93,8 +93,11 @@ Ambos requieren runtime (no se hornean), por eso viven como DLLs en
   cuadra en el exe español.
 - `mod-fundacion` hookea el epílogo común `0x5341B4` (payload en
   `[esp+0x4C]`: fecha `+0`, tipo `+4`, máscara `+8`, ciudad `+0xC`): cave de
-  21 bytes que aplica la ciudad preferida (`p3esp_pref_ciudad`, stdcall) y
-  salta a `0x5341BA`.
+  28 bytes que aplica la ciudad preferida (`p3esp_pref_ciudad`, stdcall) y
+  salta a `0x5341BA`. **Solo si el tipo es FoundTown** (`cmp byte [esp+0x50],0`):
+  en los otros 4 tipos `+0xC/+0xD` no es una ciudad y el hook antiguo (21
+  bytes, sin guard) los pisaba con índice/id de ciudad, corrompiendo sus
+  datos (posible origen de corrupción en tareas programadas).
 - El antiguo módulo `mod-refresco-misiones` (log a `misiones_log.txt`,
   volcado del gestor, modos acortar/loguear) fue **eliminado y absorbido**
   (solo la ciudad preferida; el log y el refresco forzado se quitaron).
@@ -103,7 +106,7 @@ Ambos requieren runtime (no se hornean), por eso viven como DLLs en
   ret 8 de la fun regresa directo a la call-site y el ret de la cave salta a
   basura (la v1 del mod era un no-op/crasheo latente). Al hookear la call a
   una stdcall: reejecutar los bytes desplazados y saltar detrás.
-- Análisis completo: `analisis_mision_fundar_ciudad.md`.
+- Análisis completo: `docs/analisis_mision_fundar_ciudad.md`.
 
 ### mod-catedral-crash
 - Bug: crash al abrir la catedral/interior. EIP `0x00491CBD`
@@ -144,7 +147,7 @@ Ambos requieren runtime (no se hornean), por eso viven como DLLs en
   (añade el parche de `0x00534599`), `modo=3` personalizado (hook con la lista
   `productos=`). Ya no existen `forzarProductos` ni `fabricas`. El `.cfg` del
   usuario es deliberadamente escueto (solo modos y lista de productos); TODO
-  el detalle tecnico vive aqui y en `DIRECCIONES_EXE_ESPANOL.md`, no en el cfg.
+  el detalle tecnico vive aqui y en `docs/DIRECCIONES_EXE_ESPANOL.md`, no en el cfg.
 - Límites: **4 fábricas es el techo** (parche 3→5 descartado: leería
   `local_d8[11]`/`[12]` fuera del array de 12 elementos si hay productos que
   comparten fábrica → corrupción serializada). Forzar productos concretos =
@@ -155,11 +158,13 @@ Ambos requieren runtime (no se hornean), por eso viven como DLLs en
 
 ## Ejecutable español — datos de referencia
 
-- `Patrician3_original.exe` (en la raíz del repo y en el juego): timestamp PE
-  `0x4118A8B2`, ImageBase `0x00400000`, machine `0x014C`, no-ASLR.
+- `Patrician3.exe` en la raíz del repo es el ejecutable original (en la
+  carpeta del juego el usuario lo tiene como `Patrician3_original.exe`):
+  timestamp PE `0x4118A8B2`, ImageBase `0x00400000`, machine `0x014C`,
+  no-ASLR.
 - En `.text`, `RVA == file offset` (secciones alineadas a 0x1000). Por tanto
   `VA = 0x00400000 + fileoffset` para código.
-- Direcciones de parche documentadas en **`DIRECCIONES_EXE_ESPANOL.md`**
+- Direcciones de parche documentadas en **`docs/DIRECCIONES_EXE_ESPANOL.md`**
   (¡NO perder!): fullhd (0x506BB, 0x50BDC, 0x4A78A, 0x53D71, 0x599A8,
   0x86A02, 0x8AA16), limite (0x133D1A), mendigos (0x1D62C0), satisfaccion
   (0x034E15), fundacion productos (0x5345AF), epilogo FUN_005343f0 (0x53478A).
@@ -174,12 +179,36 @@ Ambos requieren runtime (no se hornean), por eso viven como DLLs en
 - `verificar_mods.py` — verificación de TODOS los mods: code caves
   (reconstruye los bytes y los desensambla con objdump, comprobando cada
   salto y que el buffer cubre el último rel32) + parches de bytes contra
-  `Patrician3_original.exe` (expected/find de los mods DLL, static patcher,
-  modloader/dll-patcher). Uso: `python3 verificar_mods.py`.
-- `DIRECCIONES_EXE_ESPANOL.md` — registro de direcciones del exe español.
-- `analisis_mision_fundar_ciudad.md` — análisis del generador de misiones
+  `Patrician3.exe` (expected/find de los mods DLL, static patcher,
+  modloader/dll-patcher). Uso: `python3 verificar_mods.py Patrician3.exe`.
+- `docs/DIRECCIONES_EXE_ESPANOL.md` — registro de direcciones del exe español.
+- `docs/analisis_mision_fundar_ciudad.md` — análisis del generador de misiones
   de gobernador (FUN_00533CA0) y semántica de fechas.
+- `docs/DESARROLLO.md` — ramas, scripts de publicación, compilación y
+  verificación (notas internas, no las ve el usuario final).
 - `Patrician3_fullhd.exe` — exe de la comunidad con fullhd horneado.
+
+## Herramientas de análisis y pruebas
+
+- Desensamblado/decompilado: Ghidra (funciones clave: FUN_00533CA0,
+  FUN_005343F0, FUN_00491930...) y `objdump -D -b binary -m i386` para caves.
+- Verificación de caves/parches: `python3 verificar_mods.py Patrician3.exe`.
+- Pruebas en la VM Windows: compilar con `deploy.bat`, copiar `output\` a la
+  carpeta del juego (WinSCP) y mirar `Patrician3_modloader.log`.
+- El repo inglés de referencia puede estar clonado en
+  `/mnt/datos/Workspace/p3-lib` (el análisis de misiones cita su `p3-api`).
+
+## Próximos pasos / estado
+
+- `mod-catedral-crash`: fix implementado; el usuario lo considera de baja
+  prioridad (solo le afecta al cargar varias partidas sin volver al menú).
+- `mod-fundacion`: productos (modos 1/2/3) y ciudad preferida funcionando
+  (el hook de ciudad tiene guard FoundTown desde 2026-12).
+  El refresco forzado de misiones se eliminó; si se retoma, ver el análisis y
+  la lección stdcall.
+- Idea no implementada: mostrar los detalles de la misión de fundar en el
+  ayuntamiento (equivalente a `mod-town-hall-details` inglés), leyendo la
+  máscara/ciudad del gestor `0x702970`.
 
 ## Referencia de la comunidad inglesa
 
@@ -200,7 +229,11 @@ Ambos requieren runtime (no se hornean), por eso viven como DLLs en
 
 - **DLLs**: `deploy.bat` (MSVC, compila cada crate con
   su propio `--manifest-path`) → `output\`.
-  GitHub Actions: push a `main` con cambios en `**/*.rs` o `**/Cargo.toml` → artifact descargable.
+- **Publicación**: `./subir-pre-release.sh` o `./subir-stable.sh` empujan
+  `main` a la rama remota `pre-release`/`stable` (el workflow solo se dispara
+  con push a esas ramas, no a `main`). GitHub Actions compila, sube el
+  artifact y crea un release con tag `<rama>-YYYYMMDD-HHMM` (UTC); conserva
+  los 8 últimos releases de cada rama. Detalle en `docs/DESARROLLO.md`.
 
 ## Gotchas / lecciones aprendidas
 
@@ -222,3 +255,7 @@ Ambos requieren runtime (no se hornean), por eso viven como DLLs en
   Windows (usar `sed -i 's/\r$//' && sed -i 's/$/\r/'` tras editar).
 - WinSCP puede no copiar bien el Cargo.toml raíz anfitrión→VM; usar
   `--manifest-path` explícito o compilar cada crate con su propio manifest.
+- **`GetLocalTime` en `windows 0.48`** devuelve `SYSTEMTIME` directamente
+  (sin argumento); no pasarle puntero.
+- El modloader escribe `Patrician3_modloader.log` en la carpeta del juego;
+  mirar ahí los `log_info`/errores antes de sospechar de una cave.
